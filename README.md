@@ -237,7 +237,7 @@ make docs        # export openapi.json
 
 Hosted on Hugging Face Spaces: **https://huggingface.co/spaces/rajeshsub/ragmate**
 
-Every push to `main` that passes CI is automatically deployed there. Contact the repo owner for the access key.
+To deploy, start CI on `main` (`gh workflow run ci.yml`): when it passes, the Space is updated. CI also runs once a week if `main` changed since it last passed, and that run deploys nothing. Contact the repo owner for the access key.
 
 ---
 
