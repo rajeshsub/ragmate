@@ -1,23 +1,56 @@
 name: CI
 
+# Everything, started by hand: "Run workflow" on the Actions page, or
+# `gh workflow run ci.yml --ref <branch>`. Once a week it runs by itself, if main changed since it
+# last passed. A push starts nothing: the git hooks check it before it leaves the computer.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "21 17 * * 0"
+
+permissions:
+  contents: read
 
 jobs:
+  # What the weekly run has to do. A run started by hand tests everything. The weekly one skips
+  # files that have passed: the same git tree, whatever its commit. When GitHub can't answer,
+  # everything runs.
+  scope:
+    name: Look for changes
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # to list the earlier runs
+    outputs:
+      run: ${{ steps.tested.outputs.run }}
+    steps:
+      - id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.tree.sha)" || tree=unknown
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?status=success&per_page=50" \
+            --jq '.workflow_runs[] | select(.event != "pull_request") | .head_commit.tree_id // empty')" || passed=""
+          if [ -n "$tree" ] && grep -qxF "$tree" <<<"$passed"; then
+            echo "These files have passed already: nothing to test."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
         python-version: ["3.13"]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -45,7 +78,7 @@ jobs:
         run: pytest --cov=ragmate --cov-report=xml --cov-fail-under=80
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4
         if: always()
         with:
           files: coverage.xml
@@ -53,9 +86,11 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     needs: test
+    # Said in full, because the job before that one is skipped in a run started by hand.
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Build Docker image
         run: docker build -t ragmate:${{ github.sha }} .
